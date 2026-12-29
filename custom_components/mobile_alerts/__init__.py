@@ -22,6 +22,28 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
+# The proxy listens on a random port from the Linux ephemeral range
+EPHEMERAL_PORT_START = 32768
+
+
+def _clear_stale_proxy(gateway: Gateway, own_ips: set[str]) -> None:
+    """Forget this integration's own old proxy, if saved as the original one."""
+    if gateway._orig_use_proxy is None:
+        # Nothing preserved, attach_to_proxy would preserve the current settings
+        use_proxy, host, port = gateway.use_proxy, gateway.proxy, gateway.proxy_port
+    else:
+        use_proxy, host, port = (
+            gateway.orig_use_proxy,
+            gateway.orig_proxy,
+            gateway.orig_proxy_port,
+        )
+    if use_proxy and host in own_ips and port >= EPHEMERAL_PORT_START:
+        _LOGGER.warning("Ignoring stale proxy %s:%s saved in gateway", host, port)
+        # Same defaults as in Gateway.reset_config
+        gateway._orig_use_proxy = False
+        gateway._orig_proxy = "192.168.1.1"
+        gateway._orig_proxy_port = 8080
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Mobile-Alerts from a config entry."""
@@ -36,6 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     gateway_ip = gateway.ip_address
     proxy_ip = await async_get_source_ip(hass, gateway_ip)
     _LOGGER.debug("async_setup_entry gateway_ip %s, proxy_ip %s", gateway_ip, proxy_ip)
+    _clear_stale_proxy(gateway, {local_ip, proxy_ip})
     proxy = Proxy(None, proxy_ip)
 
     coordinator = MobileAlertesDataCoordinator(hass, entry, proxy, gateway)
